@@ -1,0 +1,12 @@
+# dbt build artifacts & downloaded packages
+target/
+dbt_packages/
+logs/
+
+# Local DuckDB database & WAL lock files
+*.duckdb
+*.duckdb.wal
+
+# Python / uv environment
+.venv/
+__pycache__/

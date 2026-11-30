@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: fct_customer_orders
+    description: "Customer-level completed order metrics."
+    columns:
+      - name: customer_id
+        description: "Primary key for the customer."
+        tests:
+          - unique
+          - not_null
+      - name: total_revenue
+        tests:
+          - not_null
+
+  - name: dim_customers
+    description: "SCD Type 2 customer dimension enriched with regional seed data."
+    columns:
+      - name: customer_sk
+        description: "Surrogate key uniquely identifying each historical version of a customer."
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        tests:
+          - not_null
+
+  - name: fct_orders_enriched_macro
+    description: "Star-schema fact table with point-in-time customer dimension attributes."
+    columns:
+      - name: order_sk
+        description: "Composite surrogate primary key generated via dbt_utils."
+        tests:
+          - unique
+          - not_null
+      - name: order_id
+        tests:
+          - unique
+          - not_null
+      - name: customer_sk
+        description: "Foreign key referencing dim_customers.customer_sk."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customers')
+              field: customer_sk
+      - name: order_amount
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "> 0"
