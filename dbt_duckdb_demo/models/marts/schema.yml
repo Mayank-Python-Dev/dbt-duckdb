@@ -12,6 +12,7 @@ models:
       - name: total_revenue
         tests:
           - not_null
+          - not_negative
 
   - name: dim_customers
     description: "SCD Type 2 customer dimension enriched with regional seed data."
@@ -24,9 +25,31 @@ models:
       - name: customer_id
         tests:
           - not_null
+      - name: region
+        description: "Sales region mapped from city_regions seed."
+        tests:
+          - accepted_values:
+              values: ['Central', 'West', 'North']
+              config:
+                severity: warn
+
+  - name: fct_orders_enriched
+    description: "Star-schema fact table with point-in-time customer dimension attributes."
+    columns:
+      - name: order_id
+        tests:
+          - unique
+          - not_null
+      - name: customer_sk
+        description: "Foreign key referencing dim_customers.customer_sk."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customers')
+              field: customer_sk
 
   - name: fct_orders_enriched_macro
-    description: "Star-schema fact table with point-in-time customer dimension attributes."
+    description: "Star-schema fact table enriched with dbt_utils surrogate key and GST macro columns."
     columns:
       - name: order_sk
         description: "Composite surrogate primary key generated via dbt_utils."
@@ -48,3 +71,24 @@ models:
         tests:
           - dbt_utils.expression_is_true:
               expression: "> 0"
+      - name: gst_amount
+        tests:
+          - not_null
+          - not_negative
+      - name: total_amount_with_gst
+        tests:
+          - not_null
+          - not_negative
+
+  - name: fct_regional_sales
+    description: "Regional sales summary powered by the ephemeral customer order metrics model."
+    columns:
+      - name: region
+        description: "Primary key representing the customer sales region."
+        tests:
+          - unique
+          - not_null
+      - name: total_revenue
+        tests:
+          - not_null
+          - not_negative
