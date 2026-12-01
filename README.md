@@ -1,6 +1,6 @@
 # dbt + DuckDB ELT Pipeline Demo
 
-A local, end-to-end **ELT transformation project** built with **dbt Core** and **DuckDB** using `uv`. This project serves as a zero-cost local sandbox that mirrors a production **Snowpipe + Snowflake** architecture—transforming raw files from a **Bronze (Source)** layer into a cleaned **Silver (Staging)** layer and business-ready **Gold (Marts)** tables.
+A local, end-to-end **ELT transformation project** built with **dbt Core** and **DuckDB** using `uv`. This project serves as a zero-cost local sandbox that mirrors a production **Snowpipe + Snowflake** architecture—transforming raw files from a **Bronze (Source)** layer into a cleaned **Silver (Staging)** layer and business-ready **Gold (Marts)** tables, complete with automated testing, schema contracts, lifecycle hooks, and downstream exposure lineage.
 
 ---
 
@@ -15,20 +15,30 @@ uv run dbt deps --profiles-dir .
 # Verify database connection and project config
 uv run dbt debug --profiles-dir .
 
+# Check upstream raw source freshness SLAs
+uv run dbt source freshness --profiles-dir .
+
 # Load static CSV lookup files from seeds/ into DuckDB
 uv run dbt seed --profiles-dir .
 
 # Capture SCD Type 2 historical changes in snapshots/
 uv run dbt snapshot --profiles-dir .
 
-# Run all models (staging + marts) in DAG order
+# Run all models (staging + intermediate + marts) and trigger lifecycle hooks
 uv run dbt run --profiles-dir .
 
-# Run automated data quality tests
+# Run all automated data quality tests (generic + singular)
 uv run dbt test --profiles-dir .
+
+# Run only singular or only generic tests
+uv run dbt test --select test_type:singular --profiles-dir .
+uv run dbt test --select test_type:generic --profiles-dir .
 
 # Run seeds, snapshots, models, and tests together in dependency order
 uv run dbt build --profiles-dir .
+
+# Build and test only upstream dependencies feeding a specific dashboard exposure
+uv run dbt build --select +exposure:executive_sales_dashboard --profiles-dir .
 
 # Rebuild incremental models from scratch
 uv run dbt run --full-refresh --profiles-dir .
@@ -41,7 +51,7 @@ uv run dbt docs serve --profiles-dir .
 ### Querying DuckDB Directly from Python
 
 ```bash
-uv run python -c "import duckdb; print(duckdb.connect('dev.duckdb').sql('SELECT * FROM fct_orders_enriched ORDER BY order_id'))"
+uv run python -c "import duckdb; con = duckdb.connect('dev.duckdb'); print(con.sql('SELECT * FROM fct_regional_sales ORDER BY total_revenue DESC')); print(con.sql('SELECT * FROM dbt_audit_log ORDER BY logged_at DESC LIMIT 10'))"
 ```
 
 ---
@@ -86,11 +96,40 @@ uv run python -c "import duckdb; print(duckdb.connect('dev.duckdb').sql('SELECT 
   * **Referential Integrity (`relationships` test):** Enforces foreign-key validity between `fct_orders_enriched.customer_sk` and `dim_customers.customer_sk`.
 
 ### Pattern 6: Custom Macros & Packages (`dbt_utils`)
-* **Files:** `macros/calculate_gst.sql`, `packages.yml`, `models/marts/fct_orders_enriched.sql`, `models/marts/schema.yml`
+* **Files:** `macros/calculate_gst.sql`, `packages.yml`, `models/marts/fct_orders_enriched_macro.sql`, `models/marts/schema.yml`
 * **Problem Solved:** Eliminates copy-pasted business logic across SQL models and leverages community-tested utilities for cross-database surrogate keys and expression assertions.
 * **Key Concepts:**
   * **Custom Jinja Macros (`{% macro %}`):** Centralizes reusable SQL formulas like `calculate_gst('o.order_amount')` so rule changes happen in one file.
   * **`packages.yml` & `dbt deps`:** Installs `dbt-labs/dbt_utils` into `dbt_packages/`, unlocking `{{ dbt_utils.generate_surrogate_key(...) }}` (`NULL`-safe MD5 hashing) and `dbt_utils.expression_is_true` data quality assertions.
+
+### Pattern 7: Singular & Custom Generic Tests
+* **Files:** `tests/assert_valid_gst_total.sql`, `tests/assert_single_active_customer.sql`, `tests/generic/test_not_negative.sql`, `models/marts/schema.yml`
+* **Problem Solved:** Enforces multi-column math reconciliation, SCD Type 2 row uniqueness, reusable domain assertions, and non-blocking warning alerts.
+* **Key Concepts:**
+  * **Singular Tests (`tests/*.sql`):** Standalone SQL assertions returning failing rows (0 rows = pass), catching multi-column GST rounding drift and duplicate `is_current = TRUE` customer records.
+  * **Custom Generic Tests (`{% test not_negative %}`):** Parameterized Jinja test blocks in `tests/generic/` applied across multiple models in `schema.yml`.
+  * **Warning Severities (`severity: warn`):** Flags unmapped `'Unknown'` regions in `dim_customers` as non-blocking warnings so downstream builds still complete.
+
+### Pattern 8: Ephemeral Models (Intermediate Layer)
+* **Files:** `models/intermediate/int_customer_order_metrics.sql`, `models/marts/fct_customer_orders.sql`, `models/marts/fct_regional_sales.sql`
+* **Problem Solved:** Shares reusable intermediate aggregations across multiple mart tables without creating extra views or tables in the warehouse.
+* **Key Concepts:**
+  * **`materialized='ephemeral'`:** Compiles the intermediate model directly into downstream queries as a Common Table Expression (`WITH __dbt__cte__... AS (...)`) at runtime.
+  * **DRY Lineage (`{{ ref('int_customer_order_metrics') }}`):** Keeps business logic centralized in `models/intermediate/` while keeping the database schema clean for analysts.
+
+### Pattern 9: Source Freshness & Model Contracts
+* **Files:** `models/staging/sources.yml`, `models/marts/fct_regional_sales.sql`, `models/marts/schema.yml`
+* **Problem Solved:** Detects stale upstream ingestion feeds before building models and prevents accidental column renames or data-type drift from breaking downstream BI dashboards.
+* **Key Concepts:**
+  * **`dbt source freshness` (`loaded_at_field`, `warn_after`, `error_after`):** Evaluates `MAX(updated_at)` in raw sources against configured SLAs and outputs status telemetry to `target/sources.json`.
+  * **Model Contracts (`contract: {enforced: true}`):** Enforces strict column-name and `data_type` (`varchar`, `bigint`, `double`) validation at build time before replacing target tables.
+
+### Pattern 10: Hooks & Exposures
+* **Files:** `dbt_project.yml`, `models/marts/exposures.yml`
+* **Problem Solved:** Automates database audit logging/permissions around model execution and extends DAG lineage visibility to external BI dashboards and apps.
+* **Key Concepts:**
+  * **Lifecycle Hooks (`on-run-start`, `+post-hook`, `on-run-end`):** Executes SQL automatically before and after model builds to maintain `dbt_audit_log` with `{{ invocation_id }}` and `{{ this }}`.
+  * **Exposures (`exposures.yml` & `+exposure:`):** Registers downstream consumers (`executive_sales_dashboard`, `gst_invoice_streamlit_app`) in the DAG for impact analysis and targeted subgraph builds.
 
 ---
 
@@ -102,3 +141,7 @@ uv run python -c "import duckdb; print(duckdb.connect('dev.duckdb').sql('SELECT 
 - [x] **Pattern 4:** Snapshots (SCD Type 2)
 - [x] **Pattern 5:** Seeds & Star Schema Joins
 - [x] **Pattern 6:** Custom Macros & Packages (`dbt_utils`)
+- [x] **Pattern 7:** Singular & Custom Generic Tests
+- [x] **Pattern 8:** Ephemeral Models (Intermediate Layer)
+- [x] **Pattern 9:** Source Freshness & Model Contracts
+- [x] **Pattern 10:** Hooks & Exposures
