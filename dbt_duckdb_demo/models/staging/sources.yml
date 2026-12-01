@@ -2,8 +2,18 @@ version: 2
 
 sources:
   - name: raw
+    description: "Simulated Bronze raw CSV files landing in local storage."
     meta:
       external_location: "data/{name}.csv"
+    loaded_at_field: updated_at
+    freshness:
+      warn_after: {count: 12, period: hour}
+      error_after: {count: 24, period: hour}
     tables:
       - name: raw_orders
+        description: "Raw e-commerce orders micro-batches."
       - name: raw_customers
+        description: "Raw customer master records."
+        freshness:
+          warn_after: {count: 48, period: hour}
+          error_after: {count: 72, period: hour}

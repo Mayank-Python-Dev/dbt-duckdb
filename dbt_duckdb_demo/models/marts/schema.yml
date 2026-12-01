@@ -81,14 +81,29 @@ models:
           - not_negative
 
   - name: fct_regional_sales
-    description: "Regional sales summary powered by the ephemeral customer order metrics model."
+    description: "Regional sales summary protected by an enforced schema contract."
+    config:
+      contract:
+        enforced: true
     columns:
       - name: region
+        data_type: varchar
         description: "Primary key representing the customer sales region."
         tests:
           - unique
           - not_null
+      - name: active_customers
+        data_type: bigint
+        description: "Distinct count of customers with completed orders in the region."
+      - name: total_orders
+        data_type: bigint
+        description: "Total completed orders in the region."
       - name: total_revenue
+        data_type: double
+        description: "Total completed order revenue in the region."
         tests:
           - not_null
           - not_negative
+      - name: avg_customer_order_value
+        data_type: double
+        description: "Average order value across customers in the region."

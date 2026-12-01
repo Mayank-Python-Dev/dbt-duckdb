@@ -1,0 +1,28 @@
+version: 2
+
+exposures:
+  - name: executive_sales_dashboard
+    label: "Executive Regional & GST Sales Dashboard"
+    type: dashboard
+    maturity: high
+    url: https://bi.example.com/dashboards/executive-sales
+    description: "Executive BI dashboard tracking regional revenue, active customers, and GST-inclusive order totals."
+    depends_on:
+      - ref('fct_regional_sales')
+      - ref('fct_orders_enriched_macro')
+    owner:
+      name: Analytics Engineering Team
+      email: analytics@example.com
+
+  - name: gst_invoice_streamlit_app
+    label: "GST Invoice & Customer History App"
+    type: application
+    maturity: medium
+    url: https://apps.example.com/gst-invoices
+    description: "Internal Streamlit app for auditing point-in-time customer locations and GST invoice math."
+    depends_on:
+      - ref('fct_orders_enriched_macro')
+      - ref('dim_customers')
+    owner:
+      name: Finance Operations Team
+      email: finops@example.com

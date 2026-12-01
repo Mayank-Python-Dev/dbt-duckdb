@@ -34,3 +34,22 @@ models:
     # Config indicated by + and applies to all files under models/example/
     example:
       +materialized: view
+
+# Keep your existing project header settings above (name, version, profile, paths, etc.)
+
+on-run-start:
+  - "CREATE TABLE IF NOT EXISTS dbt_audit_log (run_id VARCHAR, event_type VARCHAR, model_name VARCHAR, logged_at TIMESTAMP)"
+
+on-run-end:
+  - "INSERT INTO dbt_audit_log VALUES ('{{ invocation_id }}', 'run_completed', 'ALL_MODELS', CURRENT_TIMESTAMP)"
+
+models:
+  dbt_duckdb_demo:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: ephemeral
+    marts:
+      +materialized: table
+      +post-hook:
+        - "INSERT INTO dbt_audit_log VALUES ('{{ invocation_id }}', 'model_built', '{{ this }}', CURRENT_TIMESTAMP)"
